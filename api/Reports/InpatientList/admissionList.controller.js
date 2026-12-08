@@ -28,7 +28,9 @@ const {
   getDischargedIpInfoFromTMCH,
   getPatientDetailsByBillNo,
   updateDataUsingMrdNumber,
-  updateDataUsingBillNumber
+  updateDataUsingBillNumber,
+  getCdcPatients,
+  getDoctor
 } = require("./admissionList.service");
 
 module.exports = {
@@ -786,4 +788,91 @@ module.exports = {
       });
     }
   },
+
+
+
+  // getCdcPatients: async (req, res) => {
+  //   try {
+  //     const body = req.body;
+
+  //     console.log("body:", body);
+
+  //     const data = await getCdcPatients(body);
+  //     if (data.length === 0) {
+  //       return res.status(200).json({
+  //         success: 2,
+  //         message: "No Result",
+  //         data: [],
+  //       });
+  //     }
+
+  //     return res.status(200).json({
+  //       success: 1,
+  //       message: "Patient Infomation",
+  //       data: data,
+  //     });
+  //   } catch (error) {
+  //     return res.status(200).json({
+  //       success: 0,
+  //       message: error,
+  //     });
+  //   }
+  // },
+
+
+  getCdcPatients: async (req, res) => {
+    try {
+      const body = req.body;
+      const data = await getCdcPatients(body);
+      if (!data || data.length === 0) {
+        return res.status(200).json({
+          success: 2,
+          message: "No Result",
+          data: [],
+        });
+      }
+
+      return res.status(200).json({
+        success: 1,
+        message: "Patient Information",
+        data: data,
+      });
+
+    } catch (error) {
+      return res.status(500).json({
+        success: 0,
+        message: error.message || "Internal Server Error",
+      });
+    }
+  },
+
+  getDoctor: async (req, res) => {
+    try {
+      const data = await getDoctor();
+
+      if (!data || data.length === 0) {
+        return res.status(200).json({
+          success: 2,
+          message: "No Result",
+          data: [],
+        });
+      }
+
+      return res.status(200).json({
+        success: 1,
+        message: "Get The Doctor",
+        data: data,
+      });
+
+    } catch (error) {
+      console.log("getDoctor Controller Error:", error);
+
+      return res.status(500).json({
+        success: 0,
+        message: error.message || "Internal Server Error",
+      });
+    }
+  },
+
+
 };

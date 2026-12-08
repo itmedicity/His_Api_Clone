@@ -28,7 +28,9 @@ const {
   getDischargedIpInfoFromTMCH,
   getPatientDetailsByBillNo,
   updateDataUsingMrdNumber,
-  updateDataUsingBillNumber
+  updateDataUsingBillNumber,
+  getCdcPatients,
+  getDoctor
 } = require("./admissionList.controller");
 
 const router = require("express").Router();
@@ -72,5 +74,7 @@ router.post("/getTsshIncome", checkToken, getTsshIncomeReport);
 router.post('/getPatientDetailsByBillNo', checkToken, getPatientDetailsByBillNo);
 router.post('/updateDataUsingMrdNumber', checkToken, updateDataUsingMrdNumber);
 router.post('/updateDataUsingBillNumber', checkToken, updateDataUsingBillNumber);
+router.post('/getCdcPatients', getCdcPatients);
+router.get('/getCDCDoctors', getDoctor);
 
 module.exports = router;
