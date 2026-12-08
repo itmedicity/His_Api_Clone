@@ -1,7 +1,7 @@
 // @ts-ignore
-const {oracledb, getTmcConnection, oracleConnectionClose} = require("../../../config/oradbconfig");
-const {query, transaction} = require("../../../config/mysqldbconfig");
-const {executeTmc} = require("../../../config/oracleExecutor");
+const { oracledb, getTmcConnection, oracleConnectionClose } = require("../../../config/oradbconfig");
+const { query, transaction } = require("../../../config/mysqldbconfig");
+const { executeTmc } = require("../../../config/oracleExecutor");
 module.exports = {
   /**
    * @description ORACLE UPDATION : IP ADMISSION
@@ -21,13 +21,13 @@ module.exports = {
                     WHERE IPD_DATE   >= TO_DATE (:fromDate, 'dd/MM/yyyy hh24:mi:ss') 
                     AND IPD_DATE   <= TO_DATE (:toDate, 'dd/MM/yyyy hh24:mi:ss') 
                     AND IPC_PTFLAG = 'N'`;
-      const {rows} = await executeTmc(
+      const { rows } = await executeTmc(
         sql,
         {
           fromDate: data.from,
           toDate: data.to,
         },
-        {outFormat: oracledb.OUT_FORMAT_OBJECT},
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
       );
       return rows;
     } catch (error) {
@@ -100,7 +100,7 @@ module.exports = {
     // let conn_ora;
     try {
       // conn_ora = await getTmcConnection();
-      const {rows} = await executeTmc(
+      const { rows } = await executeTmc(
         ` SELECT 
                     PT_NO,
                     PTC_PTNAME,
@@ -114,7 +114,7 @@ module.exports = {
         {
           ptno: ptno,
         },
-        {outFormat: oracledb.OUT_FORMAT_OBJECT},
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
       );
       return rows;
     } catch (error) {
@@ -157,13 +157,13 @@ module.exports = {
                         AND DMD_DATE > TO_DATE (:fromDate, 'dd/MM/yyyy hh24:mi:ss') 
                         AND IPD_DATE < TO_DATE (:toDate, 'dd/MM/yyyy hh24:mi:ss')`;
 
-      const {rows} = await executeTmc(
+      const { rows } = await executeTmc(
         sql,
         {
           fromDate: data.from,
           toDate: data.to,
         },
-        {outFormat: oracledb.OUT_FORMAT_OBJECT},
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
       );
       return rows;
     } catch (error) {
@@ -183,13 +183,13 @@ module.exports = {
                     WHERE  DMD_DATE >= TO_DATE (:fromDate, 'dd/MM/yyyy hh24:mi:ss')
                     AND DMD_DATE <= TO_DATE (:toDate, 'dd/MM/yyyy hh24:mi:ss')
                     AND IPADMISS.IPC_PTFLAG = 'N'`;
-      const {rows} = await executeTmc(
+      const { rows } = await executeTmc(
         sql,
         {
           fromDate: data.from,
           toDate: data.to,
         },
-        {outFormat: oracledb.OUT_FORMAT_OBJECT},
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
       );
       return rows;
     } catch (error) {
@@ -279,7 +279,7 @@ module.exports = {
     // let conn_ora;
     try {
       // conn_ora = await getTmcConnection();
-      const {rows} = await executeTmc(
+      const { rows } = await executeTmc(
         `SELECT
                  IP_NO ,IPD_DISC
                   FROM IPADMISS
@@ -287,7 +287,7 @@ module.exports = {
         {
           ptno: data,
         },
-        {outFormat: oracledb.OUT_FORMAT_OBJECT},
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
       );
       return rows;
     } catch (error) {
@@ -316,7 +316,7 @@ module.exports = {
           fromDate: fromDate,
           toDate: toDate,
         },
-        {outFormat: oracledb.OUT_FORMAT_OBJECT},
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
       );
       return result.rows;
     } catch (error) {
@@ -560,7 +560,7 @@ module.exports = {
     let conn_ora;
     try {
       // conn_ora = await getTmcConnection();
-      const {rows} = await executeTmc(
+      const { rows } = await executeTmc(
         `SELECT
           B.ptc_name,
           B.pt_no,
@@ -579,7 +579,7 @@ module.exports = {
           billno: data.billNumber,
           billdate: data.billDate,
         },
-        {outFormat: oracledb.OUT_FORMAT_OBJECT},
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
       );
       return rows;
     } catch (error) {
@@ -736,42 +736,68 @@ module.exports = {
       throw error;
     }
   },
+
+  getCdcPatients: async (data) => {
+    try {
+      const { rows } = await executeTmc(
+        `SELECT 
+            VM.VSD_DATE,
+            VM.VSC_SLNO,
+            VM.PT_NO,
+            VD.DO_CODE,
+            VD.VSN_TOKEN,
+            PT.PTC_PTNAME,
+            PT.PTC_SEX,
+            PT.PTD_DOB,
+            PT.PTN_YEARAGE,
+            PT.PTN_MONTHAGE,
+            PT.PTN_DAYAGE,
+            PT.PTC_MOBILE,
+            PT.PTC_LOADD1 || ', ' || PT.PTC_LOADD2 || ', ' || PT.PTC_LOADD3 AS PATIENT_ADDRESS
+            FROM VISITMAST VM
+            JOIN VISITDETL VD 
+            ON VM.VSC_SLNO = VD.VSC_SLNO
+            JOIN PATIENT PT 
+            ON PT.PT_NO = VD.PT_NO
+            JOIN DOCTOR D ON VD.DO_CODE = D.DO_CODE
+        WHERE  VD.VSD_DATE = TO_DATE(:visitdate,'DD/MM/YYYY')
+        AND NVL(VM.VSC_CANCEL, 'N') = 'N'
+        AND VM.VSC_PTFLAG = 'N' AND D.SP_CODE = 'D002'`,
+        {
+          visitdate: data.date,
+        },
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
+      );
+      return rows;
+    } catch (error) {
+      console.log(error);
+      throw error;
+    }
+  },
+
+  getDoctor: async () => {
+    try {
+      const { rows } = await executeTmc(
+        `SELECT 
+          D.DO_CODE,
+          D.DOC_NAME
+       FROM DOCTOR D
+       WHERE D.DOC_STATUS = 'Y'
+         AND D.SP_CODE = 'D002'`,
+        {},
+        {
+          outFormat: oracledb.OUT_FORMAT_OBJECT,
+        }
+      );
+
+      return rows;
+
+    } catch (error) {
+      console.log("getDoctor Service Error:", error);
+      throw error;
+    }
+  },
+
 };
 
-//   updateDataUsingBillNumber: async (data, callBack) => {
-//     let conn_ora = null;
 
-//     try {
-//       const pool_ora = await oraConnection();
-//       conn_ora = await pool_ora.getConnection();
-//       const result = await conn_ora.execute(
-
-//         `UPDATE BILLMAST SET
-//          BMC_MOBILENO = :mobile,
-//          BMC_EMAIL = :email
-//          WHERE BMC_SLNO = :bmc_slno`,
-//         {
-//           mobile: data.mobileNumber,
-//           email: data.newEmail,
-//           bmc_slno: data.bmc_slno,
-//         },
-//         {
-//           autoCommit: true
-//         }
-//       );
-
-//       return callBack(null, result);
-//     } catch (error) {
-//       console.error("Oracle Update Error:", error);
-//       return callBack(error);
-//     } finally {
-//       if (conn_ora) {
-//         try {
-//           await conn_ora.close();
-//         } catch (closeError) {
-//           console.error("Error closing Oracle connection:", closeError);
-//         }
-//       }
-//     }
-//   },
-// };
