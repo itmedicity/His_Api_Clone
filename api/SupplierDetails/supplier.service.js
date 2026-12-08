@@ -1,6 +1,7 @@
-const {pools} = require("../../config/mysqldbconfig");
-const {executeTmc} = require("../../config/oracleExecutor");
-const {getTmcConnection, oracledb} = require("../../config/oradbconfig");
+const { parseISO, format } = require("date-fns");
+const { pools } = require("../../config/mysqldbconfig");
+const { executeTmc } = require("../../config/oracleExecutor");
+const { getTmcConnection, oracledb } = require("../../config/oradbconfig");
 module.exports = {
   getSupplierList: async (data) => {
     const sql = `SELECT
@@ -21,7 +22,7 @@ module.exports = {
         {
           supname: "%" + data.SUC_NAME + "%",
         },
-        {outFormat: oracledb.OUT_FORMAT_OBJECT},
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
       );
       return result.rows;
     } catch (error) {
@@ -43,7 +44,7 @@ module.exports = {
                      GROUP BY  SUPPLIER.SU_CODE,SUC_NAME,SUC_ALIAS,SUC_STATUS
                      ORDER BY SUC_NAME`;
     try {
-      const result = await executeTmc(sql, {}, {outFormat: oracledb.OUT_FORMAT_OBJECT});
+      const result = await executeTmc(sql, {}, { outFormat: oracledb.OUT_FORMAT_OBJECT });
       // callBack(null, result.rows);
       return result.rows;
     } catch (error) {
@@ -51,4 +52,855 @@ module.exports = {
       throw error;
     }
   },
+
+
+  getCommonReport: async (data) => {
+    const from = data.census_datefrom ? parseISO(data.census_datefrom) : null;
+    const to = data.census_dateto ? parseISO(data.census_dateto) : null;
+
+    // Format to Oracle format
+    const FROM_DATE = from ? format(from, "dd/MM/yyyy HH:mm:ss") : null;
+    const TO_DATE = to ? format(to, "dd/MM/yyyy HH:mm:ss") : null;
+
+    const sql = `
+              SELECT ROW_NUMBER() OVER (ORDER BY I.DMD_DATE) AS "SLNO", 
+            I.IPD_DATE AS"ADMISSION_DATE", 
+            ROUND(I.IPD_DISC - I.IPD_DATE) AS"DURATION_OF_STAY", 
+            I.PT_NO AS"PATIENT_NO", 
+            I.IP_NO AS "ADMISS_NO",
+            AD.RSC_DESC AS "ADMISS_REASON",
+            DECODE(I.IPC_STATUS,'R','RECOVERED','E','EXPIRED','Q','DAMA','U','UNCHANGED','D','DIAGNOSIS','A','ABSCONDED','T','AUTOPSY','H','TRANSFER','O','OTHERS','M','DAMA')"DISCHARGE_STATUS",
+            I.PTC_PTNAME AS"PATIENT_NAME", 
+            D.DOC_NAME AS"DOCTOR_NAME",
+            DP.DPC_DESC AS"DEPARTMENT_NAME", 
+            N.NSC_DESC AS"NURSTATION_NAME", 
+            B.BDC_NO AS"BED_NO", 
+            TO_CHAR(I.IPD_DATE,'DD/MM/YYYY HH24:MI:SS') AS"ADMIS_DATE_TIME", 
+            DECODE(I.PTC_TYPE,'R','CREDIT','C','CASH') AS"BILL_TYPES", 
+            TO_CHAR(DD.REQ_DATE,'DD/MM/YYYY HH24:MI:SS') AS"DIS_ANNOUNCED", 
+            TO_CHAR(LATEST_MRETREQMAST.MRD_DATE,'DD/MM/YYYY HH24:MI:SS') AS"MED_RET_REQ_DATE", 
+            TO_CHAR(LATEST_MRETMAST.MRD_RETDATE,'DD/MM/YYYY HH24:MI:SS') AS"RET_BILL_TIME", 
+            TO_CHAR(DS.APRVD_DATE,'DD/MM/YYYY HH24:MI:SS') AS"DIS_SUM_APR_DATE", 
+            TO_CHAR(LATEST_PATDRGREQMST.DRD_DATE,'DD/MM/YYYY HH24:MI:SS') AS"MED_REQUEST_TIME", 
+            TO_CHAR(LATEST_PATDRGREQMST.DRD_ISSUEDATE,'DD/MM/YYYY HH24:MI:SS') AS"MED_ISSUE_TIME", 
+            TO_CHAR(LATEST_PBILLMAST.BMD_DISPENSETIME,'DD/MM/YYYY HH24:MI:SS') AS"MED_DISPENSE_TIME", 
+            TO_CHAR(LATEST_PATDRGREQMST.DRD_ACCEPTDATE,'DD/MM/YYYY HH24:MI:SS') AS"MED_ACCEPT_TIME",
+            TO_CHAR(I.IPD_DISC,'DD/MM/YYYY HH24:MI:SS') AS"DISCHARGE_DATE", 
+            TO_CHAR(I.DMD_DATE,'DD/MM/YYYY HH24:MI:SS') AS"BILL_DATE", 
+            TO_CHAR(LATEST_RECEIPT.IRD_DATE,'DD/MM/YYYY HH24:MI:SS') AS"RECEIPT_DATE", 
+            TO_CHAR(I.IPD_ACTRELEASE,'DD/MM/YYYY HH24:MI:SS') AS"PATIENT_OUT",
+            TO_CHAR(DD.CANCEL_DATE ,'DD/MM/YYYY HH24:MI:SS') AS"DIS_REQ_CANCEL",
+    -- 1. TAT_ANSMT_MEDRET_REQ
+    CASE 
+        WHEN DD.REQ_DATE IS NULL OR LATEST_MRETREQMAST.MRD_DATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN LATEST_MRETREQMAST.MRD_DATE < DD.REQ_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((LATEST_MRETREQMAST.MRD_DATE - DD.REQ_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((LATEST_MRETREQMAST.MRD_DATE - DD.REQ_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((LATEST_MRETREQMAST.MRD_DATE - DD.REQ_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((LATEST_MRETREQMAST.MRD_DATE - DD.REQ_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ANSMT_MEDRET_REQ",
+
+    -- 2. TAT_MEDRETREQ_RETBILL
+    CASE 
+        WHEN LATEST_MRETREQMAST.MRD_DATE IS NULL OR LATEST_MRETMAST.MRD_RETDATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN LATEST_MRETMAST.MRD_RETDATE < LATEST_MRETREQMAST.MRD_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((LATEST_MRETMAST.MRD_RETDATE - LATEST_MRETREQMAST.MRD_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((LATEST_MRETMAST.MRD_RETDATE - LATEST_MRETREQMAST.MRD_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((LATEST_MRETMAST.MRD_RETDATE - LATEST_MRETREQMAST.MRD_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((LATEST_MRETMAST.MRD_RETDATE - LATEST_MRETREQMAST.MRD_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_MEDRETREQ_RETBILL",
+
+    -- 3. TAT_ANSMT_DISSUM
+    CASE 
+        WHEN DD.REQ_DATE IS NULL OR DS.APRVD_DATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN DS.APRVD_DATE < DD.REQ_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((DS.APRVD_DATE - DD.REQ_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((DS.APRVD_DATE - DD.REQ_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((DS.APRVD_DATE - DD.REQ_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((DS.APRVD_DATE - DD.REQ_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ANSMT_DISSUM",
+
+    -- 4. TAT_DISSUM_ADV_REQ
+    CASE 
+        WHEN DS.APRVD_DATE IS NULL OR LATEST_PATDRGREQMST.DRD_DATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN LATEST_PATDRGREQMST.DRD_DATE < DS.APRVD_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((LATEST_PATDRGREQMST.DRD_DATE - DS.APRVD_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((LATEST_PATDRGREQMST.DRD_DATE - DS.APRVD_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((LATEST_PATDRGREQMST.DRD_DATE - DS.APRVD_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((LATEST_PATDRGREQMST.DRD_DATE - DS.APRVD_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_DISSUM_ADV_REQ",
+
+    -- 5. TAT_ADV_REQ_ADVBILL
+    CASE 
+        WHEN LATEST_PATDRGREQMST.DRD_DATE IS NULL OR LATEST_PATDRGREQMST.DRD_ISSUEDATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN LATEST_PATDRGREQMST.DRD_ISSUEDATE < LATEST_PATDRGREQMST.DRD_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ISSUEDATE - LATEST_PATDRGREQMST.DRD_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ISSUEDATE - LATEST_PATDRGREQMST.DRD_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ISSUEDATE - LATEST_PATDRGREQMST.DRD_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ISSUEDATE - LATEST_PATDRGREQMST.DRD_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ADV_REQ_ADVBILL",
+
+    -- 6. TAT_ADVBILL_DISPENSE
+    CASE 
+        WHEN LATEST_PATDRGREQMST.DRD_ISSUEDATE IS NULL OR LATEST_PBILLMAST.BMD_DISPENSETIME IS NULL THEN NULL
+        ELSE 
+            CASE WHEN LATEST_PBILLMAST.BMD_DISPENSETIME < LATEST_PATDRGREQMST.DRD_ISSUEDATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((LATEST_PBILLMAST.BMD_DISPENSETIME - LATEST_PATDRGREQMST.DRD_ISSUEDATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((LATEST_PBILLMAST.BMD_DISPENSETIME - LATEST_PATDRGREQMST.DRD_ISSUEDATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((LATEST_PBILLMAST.BMD_DISPENSETIME - LATEST_PATDRGREQMST.DRD_ISSUEDATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((LATEST_PBILLMAST.BMD_DISPENSETIME - LATEST_PATDRGREQMST.DRD_ISSUEDATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ADVBILL_DISPENSE",
+
+    -- 7. TAT_DISPENSE_ACCEPT
+    CASE 
+        WHEN LATEST_PBILLMAST.BMD_DISPENSETIME IS NULL OR LATEST_PATDRGREQMST.DRD_ACCEPTDATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN LATEST_PATDRGREQMST.DRD_ACCEPTDATE < LATEST_PBILLMAST.BMD_DISPENSETIME THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ACCEPTDATE - LATEST_PBILLMAST.BMD_DISPENSETIME) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ACCEPTDATE - LATEST_PBILLMAST.BMD_DISPENSETIME) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ACCEPTDATE - LATEST_PBILLMAST.BMD_DISPENSETIME) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ACCEPTDATE - LATEST_PBILLMAST.BMD_DISPENSETIME) * 86400)), 60), 2, '0')
+    END AS "TAT_DISPENSE_ACCEPT",
+
+    -- 8. TAT_ANOUN_DISENTRY
+    CASE 
+        WHEN DD.REQ_DATE IS NULL OR I.IPD_DISC IS NULL THEN NULL
+        ELSE 
+            CASE WHEN I.IPD_DISC < DD.REQ_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((I.IPD_DISC - DD.REQ_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((I.IPD_DISC - DD.REQ_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((I.IPD_DISC - DD.REQ_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((I.IPD_DISC - DD.REQ_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ANOUN_DISENTRY",
+
+      -- 8. TAT_ANOUN_TODISBILL
+    CASE 
+        WHEN DD.REQ_DATE IS NULL OR I.IPD_DISC IS NULL THEN NULL
+        ELSE 
+            CASE WHEN I.IPD_DISC < DD.REQ_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((I.IPD_DISC - DD.REQ_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((I.IPD_DISC - DD.REQ_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((I.IPD_DISC - DD.REQ_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((DD.REQ_DATE - I.DMD_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ANOUN_TODISBILL",
+
+    -- 9. TAT_DISENTRY_DISBILL
+    CASE 
+        WHEN I.IPD_DISC IS NULL OR I.DMD_DATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN I.DMD_DATE < I.IPD_DISC THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((I.DMD_DATE - I.IPD_DISC) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((I.DMD_DATE - I.IPD_DISC) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((I.DMD_DATE - I.IPD_DISC) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((I.DMD_DATE - I.IPD_DISC) * 86400)), 60), 2, '0')
+    END AS "TAT_DISENTRY_DISBILL",
+
+    -- 10. TAT_DISBILL_RECEIPT
+    CASE 
+        WHEN I.DMD_DATE IS NULL OR LATEST_RECEIPT.IRD_DATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN LATEST_RECEIPT.IRD_DATE < I.DMD_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((LATEST_RECEIPT.IRD_DATE - I.DMD_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((LATEST_RECEIPT.IRD_DATE - I.DMD_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((LATEST_RECEIPT.IRD_DATE - I.DMD_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((LATEST_RECEIPT.IRD_DATE - I.DMD_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_DISBILL_RECEIPT",
+
+    -- 11. TAT_RECEIPT_PTOUT
+    CASE 
+        WHEN LATEST_RECEIPT.IRD_DATE IS NULL OR I.IPD_ACTRELEASE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN I.IPD_ACTRELEASE < LATEST_RECEIPT.IRD_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((I.IPD_ACTRELEASE - LATEST_RECEIPT.IRD_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((I.IPD_ACTRELEASE - LATEST_RECEIPT.IRD_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((I.IPD_ACTRELEASE - LATEST_RECEIPT.IRD_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((I.IPD_ACTRELEASE - LATEST_RECEIPT.IRD_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_RECEIPT_PTOUT",
+
+    -- 12. TAT_ANSMT_PTOUT
+    CASE 
+        WHEN DD.REQ_DATE IS NULL OR I.IPD_ACTRELEASE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN I.IPD_ACTRELEASE < DD.REQ_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((I.IPD_ACTRELEASE - DD.REQ_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((I.IPD_ACTRELEASE - DD.REQ_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((I.IPD_ACTRELEASE - DD.REQ_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((I.IPD_ACTRELEASE - DD.REQ_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ANSMT_PTOUT"  
+ FROM IPADMISS I
+    LEFT JOIN (
+        SELECT DMC_SLNO, MAX(IRD_DATE) AS IRD_DATE
+        FROM IPRECEIPT
+        GROUP BY DMC_SLNO
+    ) LATEST_RECEIPT ON I.DMC_SLNO = LATEST_RECEIPT.DMC_SLNO              
+    LEFT JOIN DOCTOR D ON I.DO_CODE = D.DO_CODE
+    LEFT JOIN SPECIALITY S ON D.SP_CODE = S.SP_CODE
+    LEFT JOIN DEPARTMENT DP ON S.DP_CODE = DP.DP_CODE
+    LEFT JOIN BED B ON I.BD_CODE = B.BD_CODE
+    LEFT JOIN NURSTATION N ON B.NS_CODE = N.NS_CODE 
+      LEFT JOIN ADMNREASON AD ON I.RS_CODE=AD.RS_CODE
+    LEFT JOIN (
+        SELECT * FROM (
+            SELECT IP_NO, APRVD_DATE,
+                   ROW_NUMBER() OVER (PARTITION BY IP_NO ORDER BY APRVD_DATE DESC NULLS LAST) AS RN
+            FROM CLINICAL.DISCHARGESUMMARY
+        ) WHERE RN = 1
+    ) DS ON I.IP_NO = DS.IP_NO  
+    LEFT JOIN (
+        SELECT * FROM (
+            SELECT D.*, ROW_NUMBER() OVER(PARTITION BY IP_NO ORDER BY REQ_DATE DESC) RN
+            FROM DISREQUESTDETL D
+        ) WHERE RN = 1
+    ) DD ON I.IP_NO = DD.IP_NO
+    LEFT JOIN (
+        SELECT * FROM (
+            SELECT IP_NO, MRC_SLNO, MRD_DATE,
+                   ROW_NUMBER() OVER (PARTITION BY IP_NO ORDER BY MRD_DATE DESC) AS RN
+            FROM MRETREQMAST
+        ) WHERE RN = 1
+    ) LATEST_MRETREQMAST ON I.IP_NO = LATEST_MRETREQMAST.IP_NO
+    LEFT JOIN (
+        SELECT MRC_SLNO, MAX(MRD_RETDATE) AS MRD_RETDATE
+        FROM MRETMAST
+        GROUP BY MRC_SLNO
+    ) LATEST_MRETMAST ON LATEST_MRETREQMAST.MRC_SLNO = LATEST_MRETMAST.MRC_SLNO
+    LEFT JOIN (
+        SELECT * FROM (
+            SELECT PT.*, ROW_NUMBER() OVER(PARTITION BY IP_NO ORDER BY DRD_DATE DESC) RN
+            FROM PATDRGREQMST PT
+            WHERE PT.DRC_DISCHARGEADVICE = 'Y'
+        ) WHERE RN = 1
+    ) LATEST_PATDRGREQMST ON I.IP_NO = LATEST_PATDRGREQMST.IP_NO 
+    LEFT JOIN (
+        SELECT IP_NO, BMD_DISPENSETIME 
+        FROM (
+            SELECT PB.IP_NO, 
+                   PB.BMD_DISPENSETIME,
+                   ROW_NUMBER() OVER(PARTITION BY PB.IP_NO ORDER BY PB.BMD_DISPENSETIME DESC) AS RN
+            FROM PBILLMAST PB
+            INNER JOIN PATDRGREQMST PM ON PB.BMC_SLNO = PM.BMC_SLNO
+            WHERE PB.BMC_DISPENSED = 'Y' 
+              AND PM.DRC_DISCHARGEADVICE = 'Y'
+        ) WHERE RN = 1
+    ) LATEST_PBILLMAST ON I.IP_NO = LATEST_PBILLMAST.IP_NO   
+WHERE TRUNC(I.IPD_DISC) BETWEEN to_date(:FROM_DATE,'dd/MM/yyyy hh24:mi:ss') AND to_date(:TO_DATE,'dd/MM/yyyy hh24:mi:ss')
+  AND I.IPC_PTFLAG = 'N'
+ORDER BY I.DMD_DATE
+  `;
+
+    try {
+      const result = await executeTmc(
+        sql,
+        {
+          FROM_DATE: FROM_DATE,
+          TO_DATE: TO_DATE,
+        },
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
+      );
+
+      const seen = new Set();
+      const uniqueRows = [];
+      (result.rows || []).forEach((row, idx) => {
+        const key = row.ADMISS_NO || row.PATIENT_NO + '_' + row.ADMIS_DATE_TIME;
+        if (key) {
+          if (!seen.has(key)) {
+            seen.add(key);
+            uniqueRows.push({ ...row, SLNO: uniqueRows.length + 1 });
+          }
+        } else {
+          uniqueRows.push({ ...row, SLNO: uniqueRows.length + 1 });
+        }
+      });
+
+      return uniqueRows;
+    } catch (error) {
+      console.log(error);
+      throw error;
+    }
+  },
+
+
+  getBedStatusReport: async () => {
+    const sql = `SELECT
+                 B.NS_CODE,
+                 B.NURSING_STATION,
+                 B.OUTLET_NAME,
+                 NVL(B.BED_COUNT, 0) AS BED_COUNT,
+                 NVL(B.OCCUPIED_BEDS, 0) AS OCCUPIED_BEDS,
+                 NVL(I.ADMITTED_PATIENTS, 0) AS ADMITTED_PATIENTS,
+                 NVL(B.AVAILABLE_BEDS, 0) AS AVAILABLE_BEDS,
+                 NVL(B.NOT_READY, 0) AS NOT_READY,
+                 NVL(B.DISCHARGED,0) AS DISCHARGED
+             FROM
+             (
+                 SELECT
+                     NS.NSC_DESC AS NURSING_STATION,
+                     OU.OUC_DESC AS OUTLET_NAME,
+                     COUNT(BD.BD_CODE) AS BED_COUNT,
+                     SUM(CASE WHEN BD.BDC_OCCUP = 'O' THEN 1 ELSE 0 END) AS OCCUPIED_BEDS,
+                     SUM(CASE WHEN BD.BDC_OCCUP = 'A' THEN 1 ELSE 0 END) AS AVAILABLE_BEDS,
+                     SUM(CASE WHEN BD.BDC_OCCUP = 'N' THEN 1 ELSE 0 END) AS NOT_READY,
+                     SUM(CASE WHEN BD.BDC_OCCUP = 'T' THEN 1 ELSE 0 END) AS DISCHARGED,
+                     NS.NS_CODE
+                 FROM NURSTATION NS
+                 LEFT JOIN OUTLET OU ON NS.OU_CODE = OU.OU_CODE
+                 LEFT JOIN BED BD  ON NS.NS_CODE = BD.NS_CODE
+                 LEFT JOIN ROOMTYPE RT ON BD.RT_CODE = RT.RT_CODE
+                 WHERE NS.NSC_STATUS = 'Y'
+                   AND BD.BDC_STATUS = 'Y'
+                 GROUP BY
+                     NS.NSC_DESC,
+                     OU.OUC_DESC,
+                     NS.NS_CODE
+             ) B
+             LEFT JOIN
+             (
+                 SELECT
+                     BD.NS_CODE,
+                     COUNT(I.IP_NO) AS ADMITTED_PATIENTS
+                 FROM IPADMISS I
+                 LEFT JOIN BED BD  ON I.BD_CODE = BD.BD_CODE
+                 WHERE I.IPD_DISC IS NULL
+                   AND I.IPC_PTFLAG = 'N'
+                 GROUP BY BD.NS_CODE
+             ) I
+             ON B.NS_CODE = I.NS_CODE
+             ORDER BY B.OUTLET_NAME, B.NURSING_STATION`;
+    try {
+      const result = await executeTmc(sql, {}, { outFormat: oracledb.OUT_FORMAT_OBJECT });
+      // callBack(null, result.rows);
+      return result.rows;
+    } catch (error) {
+      console.log(error);
+      throw error;
+    }
+  },
+
+
+
+  getCreditReceipt: async (data) => {
+    const from = data.census_datefrom ? parseISO(data.census_datefrom) : null;
+    const to = data.census_dateto ? parseISO(data.census_dateto) : null;
+
+    // Format to Oracle format
+    const FROM_DATE = from ? format(from, "dd/MM/yyyy HH:mm:ss") : null;
+    const TO_DATE = to ? format(to, "dd/MM/yyyy HH:mm:ss") : null;
+
+    const sql = `
+      SELECT 
+        TO_CHAR(RCM.RCD_DATE, 'DD/MM/YYYY HH24:MI:SS') AS "RECEIPT_DATE",
+        RCL.IP_NO AS "IPNO",
+        RCL.IP_NO AS "IP_NO",
+        RCL.PT_NO AS "PTNO"
+      FROM RECPCOLLECTIONMAST RCM
+      LEFT JOIN RECPCOLLECTIONDETL RCL ON RCM.RCC_SLNO = RCL.RCC_SLNO
+      WHERE TRUNC(RCM.RCD_DATE) BETWEEN to_date(:FROM_DATE, 'dd/MM/yyyy hh24:mi:ss') AND to_date(:TO_DATE, 'dd/MM/yyyy hh24:mi:ss')
+        AND RCL.IP_NO IS NOT NULL
+      ORDER BY RCM.RCD_DATE DESC
+    `;
+
+    try {
+      const result = await executeTmc(
+        sql,
+        {
+          FROM_DATE: FROM_DATE,
+          TO_DATE: TO_DATE,
+        },
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
+      );
+
+      return result.rows || [];
+    } catch (error) {
+      console.log(error);
+      throw error;
+    }
+  },
+  getBedCleaningReport: async (data) => {
+    const from = data.census_datefrom ? parseISO(data.census_datefrom) : null;
+    const to = data.census_dateto ? parseISO(data.census_dateto) : null;
+
+    // Format to Oracle format
+    const FROM_DATE = from ? format(from, "dd/MM/yyyy 00:00:00") : null;
+    const TO_DATE = to ? format(to, "dd/MM/yyyy 23:59:59") : null;
+
+    const sql = `
+   SELECT
+    N.NSC_DESC AS NURSTATION_NAME,
+    B.BDC_NO AS BED_NO,
+    TO_CHAR(HK.REQ_DATE, 'DD/MM/YYYY HH24:MI:SS') AS CLN_REQ,
+    TO_CHAR(HK.CLEANED_DATE, 'DD/MM/YYYY HH24:MI:SS') AS CLN_COMPLETED,
+    CASE 
+        WHEN HK.REQ_DATE IS NULL OR HK.CLEANED_DATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN HK.CLEANED_DATE < HK.REQ_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((HK.CLEANED_DATE - HK.REQ_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((HK.CLEANED_DATE - HK.REQ_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((HK.CLEANED_DATE - HK.REQ_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((HK.CLEANED_DATE - HK.REQ_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_CL_REW_CL_COMP"     
+FROM BED B
+LEFT JOIN NURSTATION N ON B.NS_CODE = N.NS_CODE
+LEFT JOIN ( SELECT  BD_CODE,  REQ_DATE,  CLEANED_DATE,  ROW_NUMBER() OVER ( PARTITION BY BD_CODE ORDER BY REQ_DATE DESC ) AS RN
+    FROM HK_CLEANING
+    WHERE REQ_STATUS IN ('C', 'P')  ) HK ON B.BD_CODE = HK.BD_CODE 
+WHERE HK.REQ_DATE >= TO_DATE(:FROM_DATE, 'DD/MM/YYYY HH24:MI:SS')
+    AND HK.REQ_DATE < TO_DATE(:TO_DATE, 'DD/MM/YYYY HH24:MI:SS')
+    `;
+
+    try {
+      const result = await executeTmc(
+        sql,
+        {
+          FROM_DATE: FROM_DATE,
+          TO_DATE: TO_DATE,
+        },
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
+      );
+
+      return result.rows || [];
+    } catch (error) {
+      console.log(error);
+      throw error;
+    }
+  },
+
+
+  getrequisitionCommonReport: async (data) => {
+    const from = data.census_datefrom ? parseISO(data.census_datefrom) : null;
+    const to = data.census_dateto ? parseISO(data.census_dateto) : null;
+
+    // Format to Oracle format
+    const FROM_DATE = from ? format(from, "dd/MM/yyyy HH:mm:ss") : null;
+    const TO_DATE = to ? format(to, "dd/MM/yyyy HH:mm:ss") : null;
+
+    const sql = `
+              SELECT ROW_NUMBER() OVER (ORDER BY I.DMD_DATE) AS "SLNO", 
+            I.IPD_DATE AS"ADMISSION_DATE", 
+            ROUND(I.IPD_DISC - I.IPD_DATE) AS"DURATION_OF_STAY", 
+            I.PT_NO AS"PATIENT_NO", 
+            I.IP_NO AS "ADMISS_NO",
+            AD.RSC_DESC AS "ADMISS_REASON",
+            DECODE(I.IPC_STATUS,'R','RECOVERED','E','EXPIRED','Q','DAMA','U','UNCHANGED','D','DIAGNOSIS','A','ABSCONDED','T','AUTOPSY','H','TRANSFER','O','OTHERS','M','DAMA')"DISCHARGE_STATUS",
+            I.PTC_PTNAME AS"PATIENT_NAME", 
+            D.DOC_NAME AS"DOCTOR_NAME",
+            DP.DPC_DESC AS"DEPARTMENT_NAME", 
+            N.NSC_DESC AS"NURSTATION_NAME", 
+            B.BDC_NO AS"BED_NO", 
+            TO_CHAR(I.IPD_DATE,'DD/MM/YYYY HH24:MI:SS') AS"ADMIS_DATE_TIME", 
+            DECODE(I.PTC_TYPE,'R','CREDIT','C','CASH') AS"BILL_TYPES", 
+            TO_CHAR(DD.REQ_DATE,'DD/MM/YYYY HH24:MI:SS') AS"DIS_ANNOUNCED", 
+            TO_CHAR(LATEST_MRETREQMAST.MRD_DATE,'DD/MM/YYYY HH24:MI:SS') AS"MED_RET_REQ_DATE", 
+            TO_CHAR(LATEST_MRETMAST.MRD_RETDATE,'DD/MM/YYYY HH24:MI:SS') AS"RET_BILL_TIME", 
+            TO_CHAR(DS.APRVD_DATE,'DD/MM/YYYY HH24:MI:SS') AS"DIS_SUM_APR_DATE", 
+            TO_CHAR(LATEST_PATDRGREQMST.DRD_DATE,'DD/MM/YYYY HH24:MI:SS') AS"MED_REQUEST_TIME", 
+            TO_CHAR(LATEST_PATDRGREQMST.DRD_ISSUEDATE,'DD/MM/YYYY HH24:MI:SS') AS"MED_ISSUE_TIME", 
+            TO_CHAR(LATEST_PBILLMAST.BMD_DISPENSETIME,'DD/MM/YYYY HH24:MI:SS') AS"MED_DISPENSE_TIME", 
+            TO_CHAR(LATEST_PATDRGREQMST.DRD_ACCEPTDATE,'DD/MM/YYYY HH24:MI:SS') AS"MED_ACCEPT_TIME",
+            TO_CHAR(I.IPD_DISC,'DD/MM/YYYY HH24:MI:SS') AS"DISCHARGE_DATE", 
+            TO_CHAR(I.DMD_DATE,'DD/MM/YYYY HH24:MI:SS') AS"BILL_DATE", 
+            TO_CHAR(LATEST_RECEIPT.IRD_DATE,'DD/MM/YYYY HH24:MI:SS') AS"RECEIPT_DATE", 
+            TO_CHAR(I.IPD_ACTRELEASE,'DD/MM/YYYY HH24:MI:SS') AS"PATIENT_OUT",
+            TO_CHAR(DD.CANCEL_DATE ,'DD/MM/YYYY HH24:MI:SS') AS"DIS_REQ_CANCEL",
+    -- 1. TAT_ANSMT_MEDRET_REQ
+    CASE 
+        WHEN DD.REQ_DATE IS NULL OR LATEST_MRETREQMAST.MRD_DATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN LATEST_MRETREQMAST.MRD_DATE < DD.REQ_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((LATEST_MRETREQMAST.MRD_DATE - DD.REQ_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((LATEST_MRETREQMAST.MRD_DATE - DD.REQ_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((LATEST_MRETREQMAST.MRD_DATE - DD.REQ_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((LATEST_MRETREQMAST.MRD_DATE - DD.REQ_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ANSMT_MEDRET_REQ",
+
+    -- 2. TAT_MEDRETREQ_RETBILL
+    CASE 
+        WHEN LATEST_MRETREQMAST.MRD_DATE IS NULL OR LATEST_MRETMAST.MRD_RETDATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN LATEST_MRETMAST.MRD_RETDATE < LATEST_MRETREQMAST.MRD_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((LATEST_MRETMAST.MRD_RETDATE - LATEST_MRETREQMAST.MRD_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((LATEST_MRETMAST.MRD_RETDATE - LATEST_MRETREQMAST.MRD_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((LATEST_MRETMAST.MRD_RETDATE - LATEST_MRETREQMAST.MRD_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((LATEST_MRETMAST.MRD_RETDATE - LATEST_MRETREQMAST.MRD_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_MEDRETREQ_RETBILL",
+
+    -- 3. TAT_ANSMT_DISSUM
+    CASE 
+        WHEN DD.REQ_DATE IS NULL OR DS.APRVD_DATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN DS.APRVD_DATE < DD.REQ_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((DS.APRVD_DATE - DD.REQ_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((DS.APRVD_DATE - DD.REQ_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((DS.APRVD_DATE - DD.REQ_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((DS.APRVD_DATE - DD.REQ_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ANSMT_DISSUM",
+
+    -- 4. TAT_DISSUM_ADV_REQ
+    CASE 
+        WHEN DS.APRVD_DATE IS NULL OR LATEST_PATDRGREQMST.DRD_DATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN LATEST_PATDRGREQMST.DRD_DATE < DS.APRVD_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((LATEST_PATDRGREQMST.DRD_DATE - DS.APRVD_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((LATEST_PATDRGREQMST.DRD_DATE - DS.APRVD_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((LATEST_PATDRGREQMST.DRD_DATE - DS.APRVD_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((LATEST_PATDRGREQMST.DRD_DATE - DS.APRVD_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_DISSUM_ADV_REQ",
+
+    -- 5. TAT_ADV_REQ_ADVBILL
+    CASE 
+        WHEN LATEST_PATDRGREQMST.DRD_DATE IS NULL OR LATEST_PATDRGREQMST.DRD_ISSUEDATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN LATEST_PATDRGREQMST.DRD_ISSUEDATE < LATEST_PATDRGREQMST.DRD_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ISSUEDATE - LATEST_PATDRGREQMST.DRD_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ISSUEDATE - LATEST_PATDRGREQMST.DRD_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ISSUEDATE - LATEST_PATDRGREQMST.DRD_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ISSUEDATE - LATEST_PATDRGREQMST.DRD_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ADV_REQ_ADVBILL",
+
+    -- 6. TAT_ADVBILL_DISPENSE
+    CASE 
+        WHEN LATEST_PATDRGREQMST.DRD_ISSUEDATE IS NULL OR LATEST_PBILLMAST.BMD_DISPENSETIME IS NULL THEN NULL
+        ELSE 
+            CASE WHEN LATEST_PBILLMAST.BMD_DISPENSETIME < LATEST_PATDRGREQMST.DRD_ISSUEDATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((LATEST_PBILLMAST.BMD_DISPENSETIME - LATEST_PATDRGREQMST.DRD_ISSUEDATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((LATEST_PBILLMAST.BMD_DISPENSETIME - LATEST_PATDRGREQMST.DRD_ISSUEDATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((LATEST_PBILLMAST.BMD_DISPENSETIME - LATEST_PATDRGREQMST.DRD_ISSUEDATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((LATEST_PBILLMAST.BMD_DISPENSETIME - LATEST_PATDRGREQMST.DRD_ISSUEDATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ADVBILL_DISPENSE",
+
+    -- 7. TAT_DISPENSE_ACCEPT
+    CASE 
+        WHEN LATEST_PBILLMAST.BMD_DISPENSETIME IS NULL OR LATEST_PATDRGREQMST.DRD_ACCEPTDATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN LATEST_PATDRGREQMST.DRD_ACCEPTDATE < LATEST_PBILLMAST.BMD_DISPENSETIME THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ACCEPTDATE - LATEST_PBILLMAST.BMD_DISPENSETIME) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ACCEPTDATE - LATEST_PBILLMAST.BMD_DISPENSETIME) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ACCEPTDATE - LATEST_PBILLMAST.BMD_DISPENSETIME) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((LATEST_PATDRGREQMST.DRD_ACCEPTDATE - LATEST_PBILLMAST.BMD_DISPENSETIME) * 86400)), 60), 2, '0')
+    END AS "TAT_DISPENSE_ACCEPT",
+
+    -- 8. TAT_ANOUN_DISENTRY
+    CASE 
+        WHEN DD.REQ_DATE IS NULL OR I.IPD_DISC IS NULL THEN NULL
+        ELSE 
+            CASE WHEN I.IPD_DISC < DD.REQ_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((I.IPD_DISC - DD.REQ_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((I.IPD_DISC - DD.REQ_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((I.IPD_DISC - DD.REQ_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((I.IPD_DISC - DD.REQ_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ANOUN_DISENTRY",
+
+        -- 8. TAT_ANOUN_TODISBILL
+    CASE 
+        WHEN DD.REQ_DATE IS NULL OR I.IPD_DISC IS NULL THEN NULL
+        ELSE 
+            CASE WHEN I.IPD_DISC < DD.REQ_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((I.IPD_DISC - DD.REQ_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((I.IPD_DISC - DD.REQ_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((I.IPD_DISC - DD.REQ_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((DD.REQ_DATE - I.DMD_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ANOUN_TODISBILL",
+
+    -- 9. TAT_DISENTRY_DISBILL
+    CASE 
+        WHEN I.IPD_DISC IS NULL OR I.DMD_DATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN I.DMD_DATE < I.IPD_DISC THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((I.DMD_DATE - I.IPD_DISC) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((I.DMD_DATE - I.IPD_DISC) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((I.DMD_DATE - I.IPD_DISC) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((I.DMD_DATE - I.IPD_DISC) * 86400)), 60), 2, '0')
+    END AS "TAT_DISENTRY_DISBILL",
+
+    -- 10. TAT_DISBILL_RECEIPT
+    CASE 
+        WHEN I.DMD_DATE IS NULL OR LATEST_RECEIPT.IRD_DATE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN LATEST_RECEIPT.IRD_DATE < I.DMD_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((LATEST_RECEIPT.IRD_DATE - I.DMD_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((LATEST_RECEIPT.IRD_DATE - I.DMD_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((LATEST_RECEIPT.IRD_DATE - I.DMD_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((LATEST_RECEIPT.IRD_DATE - I.DMD_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_DISBILL_RECEIPT",
+
+    -- 11. TAT_RECEIPT_PTOUT
+    CASE 
+        WHEN LATEST_RECEIPT.IRD_DATE IS NULL OR I.IPD_ACTRELEASE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN I.IPD_ACTRELEASE < LATEST_RECEIPT.IRD_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((I.IPD_ACTRELEASE - LATEST_RECEIPT.IRD_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((I.IPD_ACTRELEASE - LATEST_RECEIPT.IRD_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((I.IPD_ACTRELEASE - LATEST_RECEIPT.IRD_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((I.IPD_ACTRELEASE - LATEST_RECEIPT.IRD_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_RECEIPT_PTOUT",
+
+    -- 12. TAT_ANSMT_PTOUT
+    CASE 
+        WHEN DD.REQ_DATE IS NULL OR I.IPD_ACTRELEASE IS NULL THEN NULL
+        ELSE 
+            CASE WHEN I.IPD_ACTRELEASE < DD.REQ_DATE THEN '-' ELSE '' END ||
+            CASE WHEN TRUNC(ABS(ROUND((I.IPD_ACTRELEASE - DD.REQ_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+            TRUNC(ABS(ROUND((I.IPD_ACTRELEASE - DD.REQ_DATE) * 86400)) / 3600) || ':' ||
+            LPAD(TRUNC(MOD(ABS(ROUND((I.IPD_ACTRELEASE - DD.REQ_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+            LPAD(MOD(ABS(ROUND((I.IPD_ACTRELEASE - DD.REQ_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ANSMT_PTOUT"  
+ FROM IPADMISS I
+    LEFT JOIN (
+        SELECT DMC_SLNO, MAX(IRD_DATE) AS IRD_DATE
+        FROM IPRECEIPT
+        GROUP BY DMC_SLNO
+    ) LATEST_RECEIPT ON I.DMC_SLNO = LATEST_RECEIPT.DMC_SLNO              
+    LEFT JOIN DOCTOR D ON I.DO_CODE = D.DO_CODE
+    LEFT JOIN SPECIALITY S ON D.SP_CODE = S.SP_CODE
+    LEFT JOIN DEPARTMENT DP ON S.DP_CODE = DP.DP_CODE
+    LEFT JOIN BED B ON I.BD_CODE = B.BD_CODE
+    LEFT JOIN NURSTATION N ON B.NS_CODE = N.NS_CODE 
+      LEFT JOIN ADMNREASON AD ON I.RS_CODE=AD.RS_CODE
+    LEFT JOIN (
+        SELECT * FROM (
+            SELECT IP_NO, APRVD_DATE,
+                   ROW_NUMBER() OVER (PARTITION BY IP_NO ORDER BY APRVD_DATE DESC NULLS LAST) AS RN
+            FROM CLINICAL.DISCHARGESUMMARY
+        ) WHERE RN = 1
+    ) DS ON I.IP_NO = DS.IP_NO  
+    LEFT JOIN (
+        SELECT * FROM (
+            SELECT D.*, ROW_NUMBER() OVER(PARTITION BY IP_NO ORDER BY REQ_DATE DESC) RN
+            FROM DISREQUESTDETL D
+        ) WHERE RN = 1
+    ) DD ON I.IP_NO = DD.IP_NO
+    LEFT JOIN (
+        SELECT * FROM (
+            SELECT IP_NO, MRC_SLNO, MRD_DATE,
+                   ROW_NUMBER() OVER (PARTITION BY IP_NO ORDER BY MRD_DATE DESC) AS RN
+            FROM MRETREQMAST
+        ) WHERE RN = 1
+    ) LATEST_MRETREQMAST ON I.IP_NO = LATEST_MRETREQMAST.IP_NO
+    LEFT JOIN (
+        SELECT MRC_SLNO, MAX(MRD_RETDATE) AS MRD_RETDATE
+        FROM MRETMAST
+        GROUP BY MRC_SLNO
+    ) LATEST_MRETMAST ON LATEST_MRETREQMAST.MRC_SLNO = LATEST_MRETMAST.MRC_SLNO
+    LEFT JOIN (
+        SELECT * FROM (
+            SELECT PT.*, ROW_NUMBER() OVER(PARTITION BY IP_NO ORDER BY DRD_DATE DESC) RN
+            FROM PATDRGREQMST PT
+            WHERE PT.DRC_DISCHARGEADVICE = 'Y'
+        ) WHERE RN = 1
+    ) LATEST_PATDRGREQMST ON I.IP_NO = LATEST_PATDRGREQMST.IP_NO 
+    LEFT JOIN (
+        SELECT IP_NO, BMD_DISPENSETIME 
+        FROM (
+            SELECT PB.IP_NO, 
+                   PB.BMD_DISPENSETIME,
+                   ROW_NUMBER() OVER(PARTITION BY PB.IP_NO ORDER BY PB.BMD_DISPENSETIME DESC) AS RN
+            FROM PBILLMAST PB
+            INNER JOIN PATDRGREQMST PM ON PB.BMC_SLNO = PM.BMC_SLNO
+            WHERE PB.BMC_DISPENSED = 'Y' 
+              AND PM.DRC_DISCHARGEADVICE = 'Y'
+        ) WHERE RN = 1
+    ) LATEST_PBILLMAST ON I.IP_NO = LATEST_PBILLMAST.IP_NO   
+WHERE TRUNC(DD.REQ_DATE) BETWEEN to_date(:FROM_DATE,'dd/MM/yyyy hh24:mi:ss') AND to_date(:TO_DATE,'dd/MM/yyyy hh24:mi:ss')
+  AND I.IPC_PTFLAG = 'N'
+ORDER BY I.DMD_DATE
+  `;
+
+    try {
+      const result = await executeTmc(
+        sql,
+        {
+          FROM_DATE: FROM_DATE,
+          TO_DATE: TO_DATE,
+        },
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
+      );
+
+      const seen = new Set();
+      const uniqueRows = [];
+      (result.rows || []).forEach((row, idx) => {
+        const key = row.ADMISS_NO || row.PATIENT_NO + '_' + row.ADMIS_DATE_TIME;
+        if (key) {
+          if (!seen.has(key)) {
+            seen.add(key);
+            uniqueRows.push({ ...row, SLNO: uniqueRows.length + 1 });
+          }
+        } else {
+          uniqueRows.push({ ...row, SLNO: uniqueRows.length + 1 });
+        }
+      });
+
+      return uniqueRows;
+    } catch (error) {
+      console.log(error);
+      throw error;
+    }
+  },
+  getwaitingReport: async (data) => {
+    const from = data.census_datefrom ? parseISO(data.census_datefrom) : null;
+    const to = data.census_dateto ? parseISO(data.census_dateto) : null;
+
+    // Format to Oracle format
+    const FROM_DATE = from ? format(from, "dd/MM/yyyy HH:mm:ss") : null;
+    const TO_DATE = to ? format(to, "dd/MM/yyyy HH:mm:ss") : null;
+
+    const sql = `
+           SELECT V.PT_NO  AS "PTNO", 
+            P.PTC_PTNAME AS PATIENT_NAME,
+            D.DOC_NAME  AS"DOCTOR", 
+            S.SPC_DESC AS"SPECIALITY_NAME", 
+            TO_CHAR (V.VSD_DATE,'DD/MM/YYYY HH24:MI:SS')AS"VISITDATE", 
+            TO_CHAR (CLINICAL.OPPATIENTCONSULT.CONSULT_START_DATE,'DD/MM/YYYY HH24:MI:SS') AS"CONSULTSTART_TIME", 
+            CASE 
+                WHEN V.VSD_DATE IS NULL OR CLINICAL.OPPATIENTCONSULT.CONSULT_START_DATE IS NULL THEN NULL
+            ELSE 
+                CASE WHEN CLINICAL.OPPATIENTCONSULT.CONSULT_START_DATE < V.VSD_DATE THEN '-' ELSE '' END ||
+                CASE WHEN TRUNC(ABS(ROUND((CLINICAL.OPPATIENTCONSULT.CONSULT_START_DATE - V.VSD_DATE) * 86400)) / 3600) < 10 THEN '0' ELSE '' END ||
+                TRUNC(ABS(ROUND((CLINICAL.OPPATIENTCONSULT.CONSULT_START_DATE - V.VSD_DATE) * 86400)) / 3600) || ':' ||
+                LPAD(TRUNC(MOD(ABS(ROUND((CLINICAL.OPPATIENTCONSULT.CONSULT_START_DATE - V.VSD_DATE) * 86400)), 3600) / 60), 2, '0') || ':' ||
+                LPAD(MOD(ABS(ROUND((CLINICAL.OPPATIENTCONSULT.CONSULT_START_DATE - V.VSD_DATE) * 86400)), 60), 2, '0')
+    END AS "TAT_ANSMT_MEDRET_REQ",
+            ROUND( ( CLINICAL.OPPATIENTCONSULT.CONSULT_START_DATE - V.VSD_DATE) * 1440) AS"CONSULT_INITIAL_TIME"
+   FROM   VISITMAST V
+            LEFT JOIN CLINICAL.OPPATIENTCONSULT  ON  V.VSC_SLNO=CLINICAL.OPPATIENTCONSULT.VSC_SLNO 
+            LEFT JOIN CLINICAL.NURSE_ASSESSMENT ON V.VSC_SLNO=NURSE_ASSESSMENT.VSC_SLNO
+            INNER JOIN  DOCTOR  D ON CLINICAL.OPPATIENTCONSULT.DO_CODE = D.DO_CODE
+            LEFT JOIN SPECIALITY S ON D.SP_CODE=S.SP_CODE
+            LEFT JOIN PATIENT P ON V.PT_NO=P.PT_NO
+   WHERE (V.VSC_PTFLAG = 'N')
+           AND V.VSC_CANCEL IS NUll
+           AND TRUNC(CLINICAL.OPPATIENTCONSULT.VSD_DATE) >= TO_DATE(:FROM_DATE, 'DD/MM/YYYY HH24:MI:SS')
+           AND TRUNC(CLINICAL.OPPATIENTCONSULT.VSD_DATE) <= TO_DATE(:TO_DATE, 'DD/MM/YYYY HH24:MI:SS')
+GROUP BY V.PT_NO,
+         V.VSD_DATE,
+         CLINICAL.OPPATIENTCONSULT.CONSULT_START_DATE,
+         D.DOC_NAME,
+         S.SPC_DESC,
+         P.PTC_PTNAME 
+   ORDER BY S.SPC_DESC,D.DOC_NAME ASC
+  `;
+
+    try {
+      const result = await executeTmc(
+        sql,
+        {
+          FROM_DATE: FROM_DATE,
+          TO_DATE: TO_DATE,
+        },
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
+      );
+
+      const seen = new Set();
+      const uniqueRows = [];
+      (result.rows || []).forEach((row) => {
+        const key = row.PTNO && row.VISITDATE ? `${row.PTNO}_${row.VISITDATE}_${row.DOCTOR || ''}` : null;
+        if (key) {
+          if (!seen.has(key)) {
+            seen.add(key);
+            uniqueRows.push({ ...row, SLNO: uniqueRows.length + 1 });
+          }
+        } else {
+          uniqueRows.push({ ...row, SLNO: uniqueRows.length + 1 });
+        }
+      });
+
+      return uniqueRows;
+    } catch (error) {
+      console.log(error);
+      throw error;
+    }
+  },
+  icureadmissionitingReport: async (data) => {
+    const from = data.census_datefrom ? parseISO(data.census_datefrom) : null;
+    const to = data.census_dateto ? parseISO(data.census_dateto) : null;
+
+    // Format to Oracle format
+    const FROM_DATE = from ? format(from, "dd/MM/yyyy") + " 00:00:00" : null;
+    const TO_DATE = to ? format(to, "dd/MM/yyyy") + " 23:59:59" : null;
+
+    const sql = `
+       WITH ICU_MOVEMENTS AS
+(
+    SELECT I.IP_NO,
+           I.PT_NO,
+           I.PTC_PTNAME,
+           D.DOC_NAME,
+           DP.DPC_DESC,
+           N.NSC_DESC,
+           B.BDC_NO,
+           R.RMD_OCCUPDATE,
+           R.RMD_RELESEDATE,
+           LEAD(R.RMD_OCCUPDATE)
+             OVER
+             ( PARTITION BY I.IP_NO
+                ORDER BY R.RMD_OCCUPDATE ) AS NEXT_ICU_OCCUPANCY
+    FROM IPADMISS I
+         JOIN RMALL R  ON I.IP_NO = R.IP_NO
+         JOIN BED B  ON R.BD_CODE = B.BD_CODE
+         JOIN ROOMTYPE RT  ON B.RT_CODE = RT.RT_CODE  AND R.RMC_RTCODE = RT.RT_CODE
+         LEFT JOIN DOCTOR D  ON I.DO_CODE = D.DO_CODE
+         LEFT JOIN SPECIALITY S  ON D.SP_CODE = S.SP_CODE
+         LEFT JOIN DEPARTMENT DP  ON S.DP_CODE = DP.DP_CODE
+         LEFT JOIN NURSTATION N ON B.NS_CODE=N.NS_CODE
+    WHERE I.IPC_PTFLAG = 'N'
+      AND RT.ICU = 'Y'
+)
+SELECT IP_NO,
+       PT_NO,
+       PTC_PTNAME,
+       DOC_NAME,
+       DPC_DESC,
+       NSC_DESC,
+       BDC_NO,
+       TO_CHAR(RMD_OCCUPDATE,'DD/MM/YYYY HH24:MI')      AS ICU_ALLOCAT_TIME,
+       TO_CHAR(RMD_RELESEDATE,'DD/MM/YYYY HH24:MI')     AS ICU_RELEASE_TIME,
+       TO_CHAR(NEXT_ICU_OCCUPANCY,'DD/MM/YYYY HH24:MI') AS READMIT_TIME,
+       ROUND((NEXT_ICU_OCCUPANCY - RMD_RELESEDATE) * 48,2)
+           AS HOURS_TO_READMIT
+FROM ICU_MOVEMENTS
+WHERE RMD_RELESEDATE IS NOT NULL
+  AND NEXT_ICU_OCCUPANCY IS NOT NULL
+  AND NEXT_ICU_OCCUPANCY > RMD_RELESEDATE
+  AND NEXT_ICU_OCCUPANCY <= RMD_RELESEDATE + 2
+  AND RMD_RELESEDATE >= to_date(:FROM_DATE, 'dd/MM/yyyy hh24:mi:ss')
+  AND RMD_RELESEDATE <= to_date(:TO_DATE, 'dd/MM/yyyy hh24:mi:ss')
+ORDER BY PT_NO,
+         RMD_RELESEDATE
+  `;
+
+    try {
+      const result = await executeTmc(
+        sql,
+        {
+          FROM_DATE: FROM_DATE,
+          TO_DATE: TO_DATE,
+        },
+        { outFormat: oracledb.OUT_FORMAT_OBJECT },
+      );
+
+      const seen = new Set();
+      const uniqueRows = [];
+      (result.rows || []).forEach((row) => {
+        const key = row.IP_NO && row.ICU_RELEASE_TIME ? `${row.IP_NO}_${row.ICU_RELEASE_TIME}_${row.READMIT_TIME || ''}` : null;
+        if (key) {
+          if (!seen.has(key)) {
+            seen.add(key);
+            uniqueRows.push({ ...row, SLNO: uniqueRows.length + 1 });
+          }
+        } else {
+          uniqueRows.push({ ...row, SLNO: uniqueRows.length + 1 });
+        }
+      });
+
+      return uniqueRows;
+    } catch (error) {
+      console.log(error);
+      throw error;
+    }
+  },
+
+
 };
