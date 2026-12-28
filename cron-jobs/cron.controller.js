@@ -1,11 +1,11 @@
 const cron = require("node-cron");
-const {format, subHours, subMonths, subSeconds, startOfDay} = require("date-fns");
+const { format, subHours, subMonths, subSeconds, startOfDay } = require("date-fns");
 
 // const pool = require("../config/dbconfig");
 // const mysqlpool = require("../config/dbconfigmeliora");
 // const bispool = require("../config/dbconfbis");
-const {oracledb, getTmcCronConnection, getKmcConnection, oracleConnectionClose} = require("../config/oradbconfig");
-const {pools, acquireLock, transaction, releaseLock} = require("../config/mysqldbconfig");
+const { oracledb, getTmcCronConnection, getKmcConnection, oracleConnectionClose } = require("../config/oradbconfig");
+const { pools, acquireLock, transaction, releaseLock } = require("../config/mysqldbconfig");
 const {
   endLogSuccess,
   endLogFailure,
@@ -79,14 +79,14 @@ const getAdmittedPatientInfoToInsert = async () => {
       AND IPD_DATE <= :TO_DATE
       AND IPC_PTFLAG='N' AND IP.IPC_MHCODE = :MH_CODE
     `;
-    const {rows = []} = await ora.execute(
+    const { rows = [] } = await ora.execute(
       oracleSql,
       {
         FROM_DATE: fromDate,
         TO_DATE: toDate,
         MH_CODE: mhCode,
       },
-      {outFormat: oracledb.OUT_FORMAT_OBJECT},
+      { outFormat: oracledb.OUT_FORMAT_OBJECT },
     );
 
     if (!rows.length) {
@@ -137,7 +137,7 @@ const getAdmittedPatientInfoToInsert = async () => {
         fb_do_code         = VALUES(fb_do_code),
         fb_doc_name        = VALUES(fb_doc_name)
     `;
-    const [res] = await transaction("meliora", [{sql: insertSql, values: [values]}]);
+    const [res] = await transaction("meliora", [{ sql: insertSql, values: [values] }]);
     // 8. SUCCESS LOG
     /* note ->
        affectedRows = inserted + updated*2 bcz on duplicate its updating 
@@ -204,12 +204,13 @@ const UpdateDischargeAndBedStatus = async () => {
           IP.ipc_status,
           IP.dmd_date,
           IP.dmc_slno,
+          IP.bd_code,
           DO.DOC_NAME
         FROM IPADMISS IP JOIN DOCTOR DO ON DO.DO_CODE = IP.DO_CODE
         WHERE IP.DMD_DATE > :FROM_DATE AND IP.DMD_DATE <= :TO_DATE
         AND IP.ipc_ptflag = 'N' AND IP.IPC_MHCODE = :MH_CODE
       `;
-    const {rows = []} = await ora.execute(oracleSql, {FROM_DATE: fromDate, TO_DATE: toDate, MH_CODE: mhCode}, {outFormat: oracledb.OUT_FORMAT_OBJECT});
+    const { rows = [] } = await ora.execute(oracleSql, { FROM_DATE: fromDate, TO_DATE: toDate, MH_CODE: mhCode }, { outFormat: oracledb.OUT_FORMAT_OBJECT });
 
     const oracleTime = Date.now() - oracleStart;
 
@@ -233,6 +234,7 @@ const UpdateDischargeAndBedStatus = async () => {
       r.IPC_STATUS,
       r.DMD_DATE ? format(r.DMD_DATE, "yyyy-MM-dd HH:mm:ss") : null,
       r.DMC_SLNO,
+      r.BD_CODE,
       r.DOC_NAME,
     ]);
 
@@ -240,7 +242,7 @@ const UpdateDischargeAndBedStatus = async () => {
     const mysqlStart = Date.now();
 
     const results = await transaction("meliora", [
-      {sql: `DROP TEMPORARY TABLE IF EXISTS tmp_ip_discharge`},
+      { sql: `DROP TEMPORARY TABLE IF EXISTS tmp_ip_discharge` },
       {
         sql: `
         CREATE TEMPORARY TABLE tmp_ip_discharge (
@@ -251,6 +253,7 @@ const UpdateDischargeAndBedStatus = async () => {
           ipc_status VARCHAR(10),
           dmd_date DATETIME,
           dmc_slno INT,
+          bd_code INT,
           doc_name VARCHAR(255)
         ) ENGINE=MEMORY`,
       },
@@ -264,6 +267,7 @@ const UpdateDischargeAndBedStatus = async () => {
           ipc_status=VALUES(ipc_status),
           dmd_date=VALUES(dmd_date),
           dmc_slno=VALUES(dmc_slno),
+          bd_code=VALUES(bd_code),
           doc_name=VALUES(doc_name)`,
         values: [tempValues],
       },
@@ -278,6 +282,7 @@ const UpdateDischargeAndBedStatus = async () => {
           f.fb_ipc_status = t.ipc_status,
           f.fb_dmd_date = t.dmd_date,
           f.fb_dmc_slno = t.dmc_slno,
+          f.fb_bd_code = t.bd_code,
           f.fb_doc_name = t.doc_name
         WHERE f.fb_dmd_date IS NULL
            OR f.fb_dmd_date < t.dmd_date`,
@@ -340,7 +345,7 @@ const UpdateInpatientDetailRmall = async () => {
         AND rmall.rmd_occupdate >= :FROM_DATE
         AND rmall.rmd_occupdate < :TO_DATE
     `;
-    const {rows = []} = await conn_ora.execute(oracleSql, {FROM_DATE: lastTrigger, TO_DATE: jobStartTime}, {outFormat: oracledb.OUT_FORMAT_OBJECT});
+    const { rows = [] } = await conn_ora.execute(oracleSql, { FROM_DATE: lastTrigger, TO_DATE: jobStartTime }, { outFormat: oracledb.OUT_FORMAT_OBJECT });
 
     const oracleTime = Date.now() - oracleStart;
     if (!rows.length) {
@@ -357,7 +362,7 @@ const UpdateInpatientDetailRmall = async () => {
     const bulkValues = rows.map((r) => [r.IP_NO, r.BD_CODE]);
 
     const results = await mysqlExecuteTransaction([
-      {sql: `DROP TEMPORARY TABLE IF EXISTS tmp_ip_bed`},
+      { sql: `DROP TEMPORARY TABLE IF EXISTS tmp_ip_bed` },
       {
         sql: `
           CREATE TEMPORARY TABLE tmp_ip_bed (
@@ -384,21 +389,21 @@ const UpdateInpatientDetailRmall = async () => {
       },
       detail
         ? {
-            sql: `
+          sql: `
               UPDATE fb_ipadmiss_logdtl
               SET fb_last_trigger_date = ?
               WHERE fb_process_id = 3
             `,
-            values: [format(jobStartTime, "yyyy-MM-dd HH:mm:ss")],
-          }
+          values: [format(jobStartTime, "yyyy-MM-dd HH:mm:ss")],
+        }
         : {
-            sql: `
+          sql: `
               INSERT INTO fb_ipadmiss_logdtl
               (fb_last_trigger_date, fb_process_id)
               VALUES (?, 3)
             `,
-            values: [format(jobStartTime, "yyyy-MM-dd HH:mm:ss")],
-          },
+          values: [format(jobStartTime, "yyyy-MM-dd HH:mm:ss")],
+        },
     ]);
 
     const updateResult = results.find((r) => r.affectedRows !== undefined);
@@ -460,13 +465,13 @@ const UpdateFbBedDetailMeliora = async () => {
         AND BD.BDD_EDDATE <  :TO_DATE
     `;
 
-    const {rows = []} = await conn_ora.execute(
+    const { rows = [] } = await conn_ora.execute(
       oracleSql,
       {
         FROM_DATE: lastTrigger,
         TO_DATE: jobStartTime,
       },
-      {outFormat: oracledb.OUT_FORMAT_OBJECT},
+      { outFormat: oracledb.OUT_FORMAT_OBJECT },
     );
 
     const oracleTime = Date.now() - oracleStart;
@@ -485,7 +490,7 @@ const UpdateFbBedDetailMeliora = async () => {
 
     const bulkValues = rows.map((r) => [r.BD_CODE, r.BDC_OCCUP, r.BDN_OCCNO]);
     const results = await transaction("meliora", [
-      {sql: `DROP TEMPORARY TABLE IF EXISTS tmp_bed_update`},
+      { sql: `DROP TEMPORARY TABLE IF EXISTS tmp_bed_update` },
       {
         sql: `
           CREATE TEMPORARY TABLE tmp_bed_update (
@@ -516,21 +521,21 @@ const UpdateFbBedDetailMeliora = async () => {
       },
       detail
         ? {
-            sql: `
+          sql: `
               UPDATE fb_ipadmiss_logdtl
               SET fb_last_trigger_date = ?
               WHERE fb_process_id = 4
             `,
-            values: [format(jobStartTime, "yyyy-MM-dd HH:mm:ss")],
-          }
+          values: [format(jobStartTime, "yyyy-MM-dd HH:mm:ss")],
+        }
         : {
-            sql: `
+          sql: `
               INSERT INTO fb_ipadmiss_logdtl
               (fb_last_trigger_date, fb_process_id)
               VALUES (?, 4)
             `,
-            values: [format(jobStartTime, "yyyy-MM-dd HH:mm:ss")],
-          },
+          values: [format(jobStartTime, "yyyy-MM-dd HH:mm:ss")],
+        },
     ]);
 
     const updateResult = results.find((r) => r.affectedRows !== undefined);
@@ -598,7 +603,7 @@ const InsertChilderDetailMeliora = async () => {
       LEFT JOIN BRITHREGDETL L ON B.BR_SLNO = L.BR_SLNO
       WHERE B.BRD_DATE >= :FROM_DATE
     `;
-    const {rows = []} = await conn_ora.execute(oracleSql, {FROM_DATE: fromDate}, {outFormat: oracledb.OUT_FORMAT_OBJECT});
+    const { rows = [] } = await conn_ora.execute(oracleSql, { FROM_DATE: fromDate }, { outFormat: oracledb.OUT_FORMAT_OBJECT });
 
     if (!rows.length) {
       await endLogSuccess(logId, {
@@ -660,7 +665,7 @@ const InsertChilderDetailMeliora = async () => {
         fb_birth_date   = VALUES(fb_birth_date),
         fb_child_gender = VALUES(fb_child_gender)
     `;
-    const [res] = await transaction("meliora", [{sql: insertSql, values: [values]}]);
+    const [res] = await transaction("meliora", [{ sql: insertSql, values: [values] }]);
 
     /*  SUCCESS LOG */
     await endLogSuccess(logId, {
